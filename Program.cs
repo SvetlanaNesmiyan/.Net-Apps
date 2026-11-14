@@ -1,76 +1,37 @@
-﻿using IoTTelemetryLab.Data;
-using IoTTelemetryLab.Evaluation;
-using IoTTelemetryLab.Monitoring;
-using IoTTelemetryLab.Monitoring.Subscribers;
-using IoTTelemetryLab.Models;
-using IoTTelemetryLab.Processing;
+﻿using System.Text;
+using IoTTelemetryLab.Data;
+using IoTTelemetryLab.Operations;
 
-var registry = EvaluatorSetup.CreateDefaultRegistry();
+Console.InputEncoding = Encoding.UTF8;
+Console.OutputEncoding = Encoding.UTF8;
 
-var temperatureMonitor = new TelemetryMonitor(registry, SensorType.Temperature);
-var vibrationMonitor = new TelemetryMonitor(registry, SensorType.Vibration);
-var voltageMonitor = new TelemetryMonitor(registry, SensorType.Voltage);
-var fuelFlowMonitor = new TelemetryMonitor(registry, SensorType.FuelFlow);
+using var context = new AppDbContext();
 
-var criticalCounter = new CriticalCounterSubscriber();
-var fuelFlowCollector = new CriticalFuelFlowCollector();
-
-temperatureMonitor.OnStatusEvaluated += ConsoleAlertSubscriber.OnStatusEvaluated;
-temperatureMonitor.OnStatusEvaluated += criticalCounter.OnStatusEvaluated;
-vibrationMonitor.OnStatusEvaluated += ConsoleAlertSubscriber.OnStatusEvaluated;
-vibrationMonitor.OnStatusEvaluated += criticalCounter.OnStatusEvaluated;
-voltageMonitor.OnStatusEvaluated += ConsoleAlertSubscriber.OnStatusEvaluated;
-voltageMonitor.OnStatusEvaluated += criticalCounter.OnStatusEvaluated;
-fuelFlowMonitor.OnStatusEvaluated += ConsoleAlertSubscriber.OnStatusEvaluated;
-fuelFlowMonitor.OnStatusEvaluated += criticalCounter.OnStatusEvaluated;
-fuelFlowMonitor.OnStatusEvaluated += fuelFlowCollector.OnStatusEvaluated;
-
-var allReadings = new List<(TelemetryReading Reading, SensorType Type)>();
-allReadings.AddRange(TelemetryGenerator.GenerateRawBatch("TEMP-001", 250, -20, 120).Select(r => (r, SensorType.Temperature)));
-allReadings.AddRange(TelemetryGenerator.GenerateRawBatch("VIB-001", 250, 0, 10).Select(r => (r, SensorType.Vibration)));
-allReadings.AddRange(TelemetryGenerator.GenerateRawBatch("VOLT-001", 250, 0, 5).Select(r => (r, SensorType.Voltage)));
-allReadings.AddRange(TelemetryGenerator.GenerateRawBatch("FUEL-001", 250, 0, 100).Select(r => (r, SensorType.FuelFlow)));
-
-foreach (var (reading, type) in allReadings)
+while (true)
 {
-    switch (type)
+    Console.WriteLine("\n=== IoTTelemetryLab: головне меню ===");
+    Console.WriteLine("  1 - Наповнити базу вручну (Create)");
+    Console.WriteLine("  2 - Автонаповнення: 5 сенсорів задимленості (Create)");
+    Console.WriteLine("  3 - Переглянути сенсори та покази (Read)");
+    Console.WriteLine("  4 - Перейменувати сенсор (Update)");
+    Console.WriteLine("  5 - Видалити сенсор з показами (Delete, каскад)");
+    Console.WriteLine("  6 - Видалити покази за умовою (Delete)");
+    Console.WriteLine("  7 - Індивідуальний запит: приміщення з задимленістю > 20 %");
+    Console.WriteLine("  0 - Вихід");
+    Console.Write("Оберіть пункт: ");
+
+    var choice = Console.ReadLine()?.Trim();
+
+    switch (choice)
     {
-        case SensorType.Temperature:
-            temperatureMonitor.Process(reading);
-            break;
-        case SensorType.Vibration:
-            vibrationMonitor.Process(reading);
-            break;
-        case SensorType.Voltage:
-            voltageMonitor.Process(reading);
-            break;
-        case SensorType.FuelFlow:
-            fuelFlowMonitor.Process(reading);
-            break;
+        case "1": FillOperation.Run(context); break;
+        case "2": FillOperation.RunAuto(context); break;
+        case "3": ReadOperation.Run(context); break;
+        case "4": UpdateOperation.Run(context); break;
+        case "5": DeleteDeviceOperation.Run(context); break;
+        case "6": DeleteRecordsOperation.Run(context); break;
+        case "7": VariantQuery.Run(context); break;
+        case "0": return;
+        default: Console.WriteLine("  Невідомий пункт меню."); break;
     }
-}
-
-var cleanReadings = allReadings
-    .Select(x => x.Reading)
-    .ToList();
-cleanReadings = TelemetryCleaner.RemoveInvalid(cleanReadings).ToList();
-
-var cleanWithType = allReadings
-    .Where(x => !double.IsNaN(x.Reading.Value) && x.Reading.Value != -999.0)
-    .ToList();
-
-Console.WriteLine("\n--- Analytics ---");
-Console.WriteLine($"Critical Temperature: {TelemetryAnalytics.CountByStatus(cleanWithType.Where(x => x.Type == SensorType.Temperature).Select(x => x.Reading), SensorType.Temperature, SafetyStatus.Critical, registry)}");
-Console.WriteLine($"Critical Vibration: {TelemetryAnalytics.CountByStatus(cleanWithType.Where(x => x.Type == SensorType.Vibration).Select(x => x.Reading), SensorType.Vibration, SafetyStatus.Critical, registry)}");
-Console.WriteLine($"Critical Voltage: {TelemetryAnalytics.CountByStatus(cleanWithType.Where(x => x.Type == SensorType.Voltage).Select(x => x.Reading), SensorType.Voltage, SafetyStatus.Critical, registry)}");
-Console.WriteLine($"Critical FuelFlow: {TelemetryAnalytics.CountByStatus(cleanWithType.Where(x => x.Type == SensorType.FuelFlow).Select(x => x.Reading), SensorType.FuelFlow, SafetyStatus.Critical, registry)}");
-
-Console.WriteLine($"\nTotal Critical Count: {criticalCounter.CriticalCount}");
-Console.WriteLine($"FuelFlow Critical Readings Collected: {fuelFlowCollector.CriticalReadings.Count}");
-
-Console.WriteLine("\nMoving Average (Temperature, window=5):");
-var tempReadings = cleanWithType.Where(x => x.Type == SensorType.Temperature).Select(x => x.Reading);
-foreach (var avg in TelemetryAnalytics.MovingAverage(tempReadings, 5).Take(10))
-{
-    Console.WriteLine($"{avg:F2}");
 }
